@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <!-- Solo scripts propios y el de Telegram; nada se envía a otros sitios. -->
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'self'; script-src 'self' 'unsafe-inline' https://telegram.org; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; form-action 'none'; base-uri 'none'">
+  <meta name="referrer" content="no-referrer">
+  <title>Conectar Garmin · RunPlanner</title>
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <style>
+    :root {
+      --bg: var(--tg-theme-bg-color, #ffffff);
+      --text: var(--tg-theme-text-color, #1f2328);
+      --hint: var(--tg-theme-hint-color, #6e7781);
+      --button: var(--tg-theme-button-color, #2481cc);
+      --button-text: var(--tg-theme-button-text-color, #ffffff);
+      --field: var(--tg-theme-secondary-bg-color, #f2f4f6);
+      --error: #d1242f;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: 20px 16px; background: var(--bg); color: var(--text);
+           font: 16px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    h1 { font-size: 20px; margin: 0 0 8px; }
+    p { margin: 0 0 16px; color: var(--hint); font-size: 14px; }
+    label { display: block; font-size: 14px; margin: 12px 0 4px; }
+    input { width: 100%; padding: 12px; border: 0; border-radius: 10px; background: var(--field);
+            color: var(--text); font-size: 16px; }
+    button { width: 100%; margin-top: 20px; padding: 14px; border: 0; border-radius: 10px;
+             background: var(--button); color: var(--button-text); font-size: 16px; font-weight: 600; }
+    button:disabled { opacity: .6; }
+    #error { color: var(--error); font-size: 14px; min-height: 20px; margin-top: 12px; }
+  </style>
+</head>
+<body>
+  <h1>⌚ Conectar Garmin</h1>
+  <p>Tu correo y tu contraseña se cifran en este teléfono antes de enviarse al bot. No aparecen en el chat y la
+     contraseña no se guarda: el bot la usa una vez para abrir tu sesión de Garmin y luego solo conserva esa sesión.</p>
+  <form id="form" autocomplete="on">
+    <label for="email">Correo de Garmin</label>
+    <input id="email" type="email" autocomplete="username" required>
+    <label for="password">Contraseña de Garmin</label>
+    <input id="password" type="password" autocomplete="current-password" required>
+    <button id="send" type="submit">Conectar</button>
+    <div id="error" role="alert"></div>
+  </form>
+  <script>
+    const tg = window.Telegram && window.Telegram.WebApp;
+    if (tg) { tg.ready(); tg.expand(); }
+    const form = document.getElementById("form");
+    const button = document.getElementById("send");
+    const error = document.getElementById("error");
+
+    function pemToDer(pem) {
+      const b64 = pem.replace(/-----[^-]+-----/g, "").replace(/\s+/g, "");
+      return Uint8Array.from(atob(b64), c => c.charCodeAt(0)).buffer;
+    }
+
+    async function encrypt(text) {
+      const pem = await (await fetch("public.pem", { cache: "no-store" })).text();
+      const key = await crypto.subtle.importKey(
+        "spki", pemToDer(pem), { name: "RSA-OAEP", hash: "SHA-256" }, false, ["encrypt"]);
+      const cipher = await crypto.subtle.encrypt({ name: "RSA-OAEP" }, key, new TextEncoder().encode(text));
+      return btoa(String.fromCharCode(...new Uint8Array(cipher)));
+    }
+
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      error.textContent = "";
+      if (!tg || !tg.sendData) {
+        error.textContent = "Abre este formulario desde el bot, con el botón Conectar Garmin.";
+        return;
+      }
+      const secret = JSON.stringify({
+        email: document.getElementById("email").value.trim(),
+        password: document.getElementById("password").value,
+        ts: Math.floor(Date.now() / 1000),
+      });
+      if (new TextEncoder().encode(secret).length > 318) {  // límite de RSA-OAEP de 3072 bits con SHA-256
+        error.textContent = "El correo y la contraseña son demasiado largos para este formulario.";
+        return;
+      }
+      button.disabled = true;
+      try {
+        const data = await encrypt(secret);
+        document.getElementById("password").value = "";
+        tg.sendData(JSON.stringify({ v: 1, data }));  // cierra la mini app y entrega los datos al bot
+      } catch (e) {
+        button.disabled = false;
+        error.textContent = "No pude cifrar los datos en este dispositivo. Inténtalo de nuevo.";
+      }
+    });
+  </script>
+</body>
+</html>
